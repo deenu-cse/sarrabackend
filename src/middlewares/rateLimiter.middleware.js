@@ -23,3 +23,12 @@ export const uploadLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+// Public self-registration: a handful per IP per hour.
+export const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  message: 'Too many registrations from this IP, please try again after an hour',
+  standardHeaders: true,
+  legacyHeaders: false,
+});

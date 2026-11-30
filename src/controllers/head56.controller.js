@@ -165,6 +165,16 @@ export const reopenReport = asyncHandler(async (req, res) => {
   await notifyHead56Report({ mpr, actor: req.user, event: 'REOPENED' });
   ok(res, savedReport(mpr), 'Report reopened for correction');
 });
+/** HQ Administrator: the figures of the latest filed report of a unit, to correct */
+export const getCorrectionForm = asyncHandler(async (req, res) => {
+  ok(res, await reports.getCorrectionForm(req.params.id, req.user), 'Correction form fetched');
+});
+/** HQ Administrator: correct a filed report's figures (status unchanged) */
+export const adminCorrectReport = asyncHandler(async (req, res) => {
+  const { mpr, reason } = await reports.adminCorrectReport(req.params.id, req.body || {}, req.user);
+  audit(res, mpr._id, { ...reportAudit(mpr), reason });
+  ok(res, savedReport(mpr), 'Report corrected');
+});
 export const downloadReportPdf = asyncHandler(async (req, res) => {
   sendFile(res, await documents.buildReportPdf(req.params.id, req.user), 'application/pdf');
 });

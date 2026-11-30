@@ -8,7 +8,7 @@ import { runInTransaction } from '../utils/transaction.js';
 import { SANCTION_STATUS } from '../constants/status.constants.js';
 import USER_ROLES, { TIERS, WORKFLOW_ROLES } from '../constants/roles.constants.js';
 import {
-  actorLabel, designationOf, escapeRegex, sameId, sameText, workflowRoleOf,
+  actorLabel, designationOf, escapeRegex, isSystemAdmin, sameId, sameText, workflowRoleOf,
 } from '../utils/access.js';
 import {
   REVIEW_STAGES, IN_REVIEW, WITH_MAKER, canActOnStage, chainOf, firstStageOf, queueFilterFor, stageOwner, statusLabel, statusQuery,
@@ -804,6 +804,108 @@ export const saveMpr = async (mprId, body = {}, user) => {
   });
 };
 
+// ─── HQ Administrator: correct a filed report ────────────────────────────────
+
+/** A filed report can be corrected (a draft is still its Maker's; a rejected report is closed). */
+const correctable = (mpr) => mpr.status !== S.DRAFT && mpr.status !== S.REJECTED;
+const periodOfReport = (mpr) => ({ financialYear: mpr.financialYear, fyStartYear: mpr.fyStartYear, reportingMonth: mpr.reportingMonth, periodIndex: mpr.periodIndex });
+const entriesOf = (mpr) => (mpr.activities || []).map((a) => ({ activityCode: a.activityCode, physicalCurrent: a.physicalCurrent, financialCurrentLakh: a.financialCurrentLakh }));
+const assertAdministrator = (user) => {
+  if (!isSystemAdmin(user)) throw forbidden('Only the HQ Administrator can correct a filed report.');
+};
+
+/** Report, project and department of a correction. */
+const loadForCorrection = async (mprId, session) => {
+  if (!isValidId(mprId)) throw notFound('Report not found.');
+  const query = ProjectMPR.findById(mprId);
+  const mpr = await (session ? query.session(session) : query);
+  if (!mpr) throw notFound('Report not found.');
+  if (!correctable(mpr)) throw conflict('Only a filed report can be corrected. A draft is still with its Maker and a rejected report is closed.', 'NOT_CORRECTABLE');
+  const project = await findProject(String(mpr.project), session);
+  const department = (project.departmentAllocations || []).find((d) => sameId(d.departmentId, mpr.departmentId));
+  if (!department) throw conflict(`${mpr.departmentName} is no longer a department of this project, so the report cannot be corrected.`, 'NO_DEPARTMENT');
+  return { mpr, project, department };
+};
+
+/** The figures of a filed report for the HQ Administrator to correct, with targets and earlier progress as they are now. */
+export const getCorrectionForm = async (mprId, user) => {
+  assertAdministrator(user);
+  const { mpr, project, department } = await loadForCorrection(mprId);
+  const [chain, masterByCode] = await Promise.all([loadChain(project._id, department.departmentId), loadHeadActivities(project)]);
+  const form = buildForm(project, department, masterByCode, chain, periodOfReport(mpr), { excludeId: mpr._id });
+  const entered = new Map(entriesOf(mpr).map((entry) => [entry.activityCode, entry]));
+  return {
+    mprId: String(mpr._id),
+    mprNo: mpr.mprNo,
+    status: mpr.status,
+    statusLabel: statusLabel(mpr.status),
+    period: periodLabel(mpr.periodIndex),
+    project: { id: String(project._id), code: project.projectId || project.sanctionId || '', title: project.projectTitle },
+    department: department.departmentName,
+    remarks: mpr.remarks || '',
+    laterReports: chain.filter((doc) => doc.periodIndex > mpr.periodIndex).map((doc) => ({ mprNo: doc.mprNo, period: periodLabel(doc.periodIndex) })),
+    activities: form.activities.map((activity) => ({
+      ...activity,
+      physicalCurrent: entered.get(activity.activityCode)?.physicalCurrent || 0,
+      financialCurrentLakh: entered.get(activity.activityCode)?.financialCurrentLakh || 0,
+    })),
+  };
+};
+
+/**
+ * The HQ Administrator corrects the figures of a filed report at any stage (status and
+ * approval chain unchanged). The same limits as for the Maker apply. Later months of the
+ * department carry this month in their "progress up to the previous month", so they are
+ * recalculated in the same transaction; the correction is refused if a later report would
+ * then go past its target. The reason is recorded in the history of every report touched.
+ */
+export const adminCorrectMpr = async (mprId, body = {}, user) => {
+  assertAdministrator(user);
+  const reason = clean(body.reason, 1000);
+  if (reason.length < 10) throw bad('Give the reason for the correction (at least 10 characters).');
+  return runInTransaction(async (session) => {
+    const options = session ? { session } : {};
+    const { mpr, project, department } = await loadForCorrection(mprId, session);
+    const [chain, masterByCode] = await Promise.all([
+      loadChain(project._id, department.departmentId, session),
+      loadHeadActivities(project, session),
+    ]);
+    const form = buildForm(project, department, masterByCode, chain, periodOfReport(mpr), { excludeId: mpr._id });
+    const rows = applyEntries(form, body.entries, department.departmentName);
+
+    const corrected = chain.map((doc) => (String(doc._id) === String(mpr._id) ? { ...doc, activities: rows } : doc));
+    const later = chain.filter((doc) => doc.periodIndex > mpr.periodIndex).map((doc) => {
+      const laterForm = buildForm(project, department, masterByCode, corrected, periodOfReport(doc), { excludeId: doc._id });
+      const planned = new Set(laterForm.activities.map((activity) => activity.activityCode));
+      try {
+        return { doc, rows: applyEntries(laterForm, entriesOf(doc).filter((entry) => planned.has(entry.activityCode)), department.departmentName) };
+      } catch (err) {
+        throw conflict(`This correction would take the ${periodLabel(doc.periodIndex)} report (${doc.mprNo}) past its target. ${err.message}`, 'LATER_REPORT_EXCEEDS');
+      }
+    });
+
+    // Claim the project's report version, so no report is saved against the old figures meanwhile.
+    const version = project.mprVersion || 0;
+    const claimed = await ProjectSanction.updateOne({ _id: project._id, ...versionFilter(version) }, { $set: { mprVersion: version + 1 } }, options);
+    if (claimed.modifiedCount !== 1) throw conflict('Another report of this project was being saved at the same time. Please try again.', 'BUSY');
+
+    const before = mpr.totals?.financialCurrentLakh;
+    mpr.activities = rows;
+    mpr.totals = summarize(rows);
+    if (typeof body.remarks === 'string') mpr.remarks = clean(body.remarks, 1000);
+    mpr.revisionHistory.push(history(user, { status: mpr.status, action: 'ADMIN_CORRECTED', level: 'STATE', note: `Figures corrected by the HQ Administrator: ${reason}` }));
+    await mpr.save(options);
+    for (const { doc, rows: laterRows } of later) {
+      // eslint-disable-next-line no-await-in-loop
+      await ProjectMPR.updateOne({ _id: doc._id }, {
+        $set: { activities: laterRows, totals: summarize(laterRows) },
+        $push: { revisionHistory: history(user, { status: doc.status, action: 'RECALCULATED', level: 'STATE', note: `Progress up to the previous month recalculated after the HQ Administrator corrected ${mpr.mprNo} (${periodLabel(mpr.periodIndex)}).` }) },
+      }, options);
+    }
+    return { mpr, reason, recalculated: later.map(({ doc }) => doc.mprNo), expenditureBefore: before, expenditureAfter: mpr.totals?.financialCurrentLakh };
+  });
+};
+
 /** Discard a draft that was never submitted. */
 export const deleteDraft = async (mprId, user) => {
   const { mpr } = await loadEditable(mprId, user);
@@ -1009,6 +1111,8 @@ export const getMpr = async (mprId, user) => {
       canEdit: maker && WITH_MAKER.includes(mpr.status) && !closed,
       canDelete: maker && mpr.status === S.DRAFT,
       canManageEvidence: maker && evidenceEditable(mpr) && !closed,
+      // HQ Administrator: correct the figures of any filed report (later months are recalculated).
+      canCorrect: isSystemAdmin(user) && correctable(mpr),
     },
   };
 };

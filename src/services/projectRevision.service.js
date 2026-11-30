@@ -2,13 +2,13 @@ import mongoose from 'mongoose';
 import ProjectSanction from '../models/ProjectSanction.model.js';
 import ProjectRevision, { REVISION_STATUS } from '../models/ProjectRevision.model.js';
 import ProjectMPR, { PROJECT_MPR_STATUS } from '../models/ProjectMPR.model.js';
-import { getActiveHead } from './masterData.service.js';
-import { buildAllocation, rollUpTargets, roundMoney } from './projectCreation.service.js';
+import { getActiveHead, resolveLocationChain } from './masterData.service.js';
+import { buildAllocation, rollUpTargets, roundMoney, validateApprovalDates, validateProjectName } from './projectCreation.service.js';
 import { historyStep } from './sanction.service.js';
 import { runInTransaction } from '../utils/transaction.js';
 import { SANCTION_STATUS } from '../constants/status.constants.js';
 import { WORKFLOW_ROLES } from '../constants/roles.constants.js';
-import { isHq, sameId } from '../utils/access.js';
+import { isHq, isSystemAdmin, sameId } from '../utils/access.js';
 import ApiError from '../utils/ApiError.js';
 import { HTTP_STATUS } from '../constants/http.constants.js';
 
@@ -265,5 +265,84 @@ export const approveRevision = async (revisionId, note, approverUser) => {
     revision.approverAt = now;
     await revision.save(options);
     return { revision: dto(revision), project: project.toObject() };
+  });
+};
+
+// ─── HQ Administrator: change a project directly ─────────────────────────────
+
+const dayOf = (value) => (value ? new Date(value).toISOString().slice(0, 10) : '');
+
+/**
+ * The HQ Administrator changes a project at any stage, without the review chain: its name,
+ * approval dates, block / Gram Panchayat / village, and each department's shares and activity
+ * targets. The district (part of the Project ID), the Head and the departments stay as they are,
+ * and a target can never go below the progress already reported. The reason and what changed
+ * are recorded in the project history.
+ */
+export const adminEditProject = async (projectId, body = {}, adminUser) => {
+  if (!isSystemAdmin(adminUser)) throw forbidden('Only the HQ Administrator can change a project directly.');
+  if (!isId(projectId)) throw notFound('Project not found.');
+  const reason = String(body.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+  if (reason.length < 10) throw bad('Give the reason for the change (at least 10 characters).');
+
+  return runInTransaction(async (session) => {
+    const options = session ? { session } : {};
+    const query = ProjectSanction.findById(projectId);
+    const project = await (session ? query.session(session) : query);
+    if (!project) throw notFound('Project not found.');
+
+    const changes = [];
+    const projectTitle = validateProjectName(body.projectName);
+    if (projectTitle !== project.projectTitle) changes.push('name');
+
+    const approvalDates = validateApprovalDates(body.approvalDates || {});
+    const current = project.approvalDates || {};
+    if (['dlec', 'slec', 'hpc'].some((key) => dayOf(approvalDates[key]) !== dayOf(current[key]))) changes.push('approval dates');
+
+    const { district, block, gramPanchayat, village } = await resolveLocationChain(body.location || {});
+    const sameDistrict = project.location?.districtId ? sameId(project.location.districtId, district._id) : project.district === district.name;
+    if (!sameDistrict) throw bad(`The district cannot be changed: the Project ID belongs to ${project.district}.`);
+    const location = {
+      districtId: district._id, district: district.name,
+      blockId: block?._id, block: block?.name,
+      gramPanchayatId: gramPanchayat?._id, gramPanchayat: gramPanchayat?.name,
+      villageId: village?._id, village: village?.name,
+    };
+    const was = project.location || {};
+    if (['blockId', 'gramPanchayatId', 'villageId'].some((key) => String(was[key] || '') !== String(location[key] || ''))) changes.push('location');
+
+    const beforeTotal = project.totalSanctionedBudgetLakh;
+    let figuresChanged = false;
+    if ((project.departmentAllocations || []).length) {
+      const proposal = await buildProposal(project.toObject(), body.departments, session);
+      figuresChanged = project.departmentAllocations.some((currentAllocation, index) => !sameFigures(currentAllocation.toObject(), proposal[index].allocation));
+      if (figuresChanged) {
+        // Apply figures in place so each department keeps its PIA officer and history.
+        project.departmentAllocations.forEach((allocationDoc, index) => {
+          const { allocation } = proposal[index];
+          allocationDoc.deptShareLakh = allocation.deptShareLakh;
+          allocationDoc.sarraShareLakh = allocation.sarraShareLakh;
+          allocationDoc.totalLakh = allocation.totalLakh;
+          allocationDoc.activityFinancialTotalLakh = allocation.activityFinancialTotalLakh;
+          allocationDoc.activities = allocation.activities;
+        });
+        const allocations = project.departmentAllocations.map((d) => d.toObject());
+        project.deptShareLakh = roundMoney(allocations.reduce((s, a) => s + a.deptShareLakh, 0));
+        project.sarraShareLakh = roundMoney(allocations.reduce((s, a) => s + a.sarraShareLakh, 0));
+        project.totalSanctionedBudgetLakh = roundMoney(project.deptShareLakh + project.sarraShareLakh);
+        project.sanctionedTargets = rollUpTargets(allocations, proposal[0].head);
+        // Reports being saved at this instant are validated again against the new targets.
+        project.mprVersion = (project.mprVersion || 0) + 1;
+        changes.push(beforeTotal === project.totalSanctionedBudgetLakh ? 'shares and targets' : `shares and targets (total ${lakh(money(beforeTotal))} → ${lakh(money(project.totalSanctionedBudgetLakh))})`);
+      }
+    }
+    if (!changes.length) throw bad('Nothing has been changed.');
+
+    project.projectTitle = projectTitle;
+    project.approvalDates = approvalDates;
+    project.location = location;
+    project.workflowHistory.push(historyStep(adminUser, 'ADMIN_EDITED', `Changed by the HQ Administrator (${changes.join('; ')}): ${reason}`));
+    await project.save(options);
+    return { project: project.toObject(), changes, reason };
   });
 };

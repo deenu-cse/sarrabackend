@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { verifyAccessToken } from '../middlewares/auth.middleware.js';
-import { requireRole } from '../middlewares/role.middleware.js';
+import { requirePureSuperAdmin, requireRole } from '../middlewares/role.middleware.js';
 import { auditLog } from '../middlewares/audit.middleware.js';
 import { uploadFields } from '../middlewares/upload.middleware.js';
 import USER_ROLES from '../constants/roles.constants.js';
@@ -68,6 +68,8 @@ router.patch('/revisions/:revisionId/reject', requireRole(SUPER_ADMIN), auditLog
 router.get('/:id/revisions', requireRole(SUPER_ADMIN, DD_LEVEL, MND_SUPER_ADMIN), sanctionCtrl.listRevisions);
 router.post('/:id/revisions', requireRole(SUPER_ADMIN), auditLog('PROJECT_REVISION'), sanctionCtrl.createRevision);
 router.patch('/:id/resubmit', requireRole(SUPER_ADMIN), auditLog('CREATE_SANCTION'), sanctionCtrl.resubmitRejected);
+// HQ Administrator: change the project directly at any stage, with a recorded reason
+router.patch('/:id/admin-edit', requirePureSuperAdmin, auditLog('PROJECT_ADMIN_EDIT'), sanctionCtrl.adminEditProject);
 
 // --- PIA charge: workload and handover (District Maker) ---
 router.get('/pia-workload', requireRole(DD_LEVEL), sanctionCtrl.getPiaWorkload);

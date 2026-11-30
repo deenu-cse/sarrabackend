@@ -67,7 +67,7 @@ const departmentAllocationSchema = new mongoose.Schema({
 
 const workflowStepSchema = new mongoose.Schema({
   // BUDGET_REVERSED only appears in the history of projects from before budget allocation was removed.
-  action: { type: String, enum: ['CREATED', 'CHECKER_VERIFIED', 'APPROVED', 'REJECTED', 'FORWARDED_TO_DISTRICT', 'DISTRICT_ACCEPTED', 'FORWARDED_TO_PIA', 'REPORTING_ASSIGNED', 'PIA_ACCEPTED', 'DISTRICT_SUBMITTED', 'DISTRICT_VERIFIED', 'DISTRICT_APPROVED', 'DISTRICT_RETURNED', 'RETURNED', 'RESUBMITTED', 'REVISED', 'PIA_TRANSFERRED', 'BUDGET_REVERSED', 'COMPLETION_SUBMITTED', 'COMPLETION_VERIFIED', 'COMPLETION_RETURNED', 'CLOSED'] },
+  action: { type: String, enum: ['CREATED', 'CHECKER_VERIFIED', 'APPROVED', 'REJECTED', 'FORWARDED_TO_DISTRICT', 'DISTRICT_ACCEPTED', 'FORWARDED_TO_PIA', 'REPORTING_ASSIGNED', 'PIA_ACCEPTED', 'DISTRICT_SUBMITTED', 'DISTRICT_VERIFIED', 'DISTRICT_APPROVED', 'DISTRICT_RETURNED', 'RETURNED', 'RESUBMITTED', 'REVISED', 'PIA_TRANSFERRED', 'ADMIN_EDITED', 'BUDGET_REVERSED', 'COMPLETION_SUBMITTED', 'COMPLETION_VERIFIED', 'COMPLETION_RETURNED', 'CLOSED'] },
   performedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   performedAt: { type: Date, default: Date.now },
   // Snapshot of who acted, as they were at that moment (e.g. "HQ Checker", "Executive Engineer")

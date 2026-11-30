@@ -1,16 +1,16 @@
 import mongoose from 'mongoose';
 import User from '../models/User.model.js';
 import AuditLog from '../models/AuditLog.model.js';
-import { registerUser, inviteUser, approveUserRequest, rejectUserRequest } from '../services/auth.service.js';
-import { assertCanRequest, canDecide, canManageStatus, listScope, permissionsOf } from '../services/userAccess.service.js';
+import { registerUser, inviteUser, approveUserRequest, rejectUserRequest, registerSelf, approveRegistration } from '../services/auth.service.js';
+import { ACCOUNT_KEEPER, assertCanAdd, canDecide, canManageStatus, keeperLabel, keeperOf, keptFilter, listScope, permissionsOf } from '../services/userAccess.service.js';
 import { safeNotify } from '../services/workflowNotification.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
 import paginate from '../utils/paginate.js';
 import { HTTP_STATUS } from '../constants/http.constants.js';
-import { TIERS, WORKFLOW_ROLES } from '../constants/roles.constants.js';
-import { actorLabel, escapeRegex, tierRoleQuery } from '../utils/access.js';
+import USER_ROLES, { TIERS, WORKFLOW_ROLES } from '../constants/roles.constants.js';
+import { ACTIVE_USER, actorLabel, escapeRegex, tierRoleQuery } from '../utils/access.js';
 import logger from '../config/logger.js';
 import NodeCache from 'node-cache';
 import {
@@ -28,46 +28,81 @@ export const createUser = asyncHandler(async (req, res) => {
   res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, user, 'User created successfully'));
 });
 
+/** The people who approve `account`: its District Approvers, the HQ Approvers or the HQ Administrators (the fallback). */
+const keepersOf = async (account) => {
+  const admins = () => User.find({ ...ACTIVE_USER, role: USER_ROLES.SUPER_ADMIN, workflowRole: null });
+  const keeper = keeperOf(account);
+  const people = keeper === ACCOUNT_KEEPER.DISTRICT
+    ? await User.find(tierRoleQuery(TIERS.DISTRICT, WORKFLOW_ROLES.APPROVER, { district: account.district }))
+    : keeper === ACCOUNT_KEEPER.HQ ? await User.find(tierRoleQuery(TIERS.HQ, WORKFLOW_ROLES.APPROVER)) : await admins();
+  return people.length ? people : admins();
+};
+
+/** Tell the account's approver that a request or a registration is waiting. */
+const notifyKeepers = async (account, { title, message, emailDescription, actor }) => {
+  try {
+    await safeNotify(await keepersOf(account), {
+      title,
+      message,
+      emailDescription,
+      subject: 'Approval Required: SARRA User Account',
+      referenceNo: account.email,
+      projectTitle: account.name,
+      actorName: actor?.name || account.name,
+      actorRole: actor ? actorLabel(actor) : 'Self-registration',
+      status: 'PENDING_APPROVER',
+      eventDate: new Date(),
+      relatedResource: 'User',
+      relatedId: account._id,
+      priority: 'HIGH',
+      primaryLabel: 'Review Request',
+      linkFor: (recipient) => (recipient.role === 'DD_LEVEL' ? '/dashboard/dd/users?approval=PENDING' : '/dashboard/admin/users?approval=PENDING'),
+    });
+  } catch (err) {
+    logger.error(`Account saved but the approver could not be notified: ${err.message}`);
+  }
+};
+
 /**
- * POST /users/invite — the HQ administrator invites directly; the HQ Maker and
- * District Makers request the account, and it waits for their tier's Approver.
+ * POST /users/invite — the HQ Administrator, and an account's own approver, add it at once
+ * (an invitation is emailed); the HQ Maker and District Makers request it for that approver.
  */
 export const inviteUserHandler = asyncHandler(async (req, res) => {
-  const scope = assertCanRequest(req.user, req.body);
-  const user = await inviteUser(req.body, req.user, { pendingApproval: !scope.direct, tier: scope.tier });
+  const { direct } = assertCanAdd(req.user, req.body);
+  const user = await inviteUser(req.body, req.user, { pendingApproval: !direct, tier: keeperOf(req.body) });
   res.locals.auditTargetId = user._id;
-  res.locals.auditMetadata = { requested: !scope.direct, role: user.role, workflowRole: user.workflowRole, district: user.district };
+  res.locals.auditMetadata = { requested: !direct, role: user.role, workflowRole: user.workflowRole, district: user.district };
 
-  if (!scope.direct) {
-    try {
-      const approvers = await User.find(scope.tier === TIERS.DISTRICT
-        ? tierRoleQuery(TIERS.DISTRICT, WORKFLOW_ROLES.APPROVER, { district: scope.district })
-        : tierRoleQuery(TIERS.HQ, WORKFLOW_ROLES.APPROVER));
-      await safeNotify(approvers, {
-        title: `Account request: ${user.name}`,
-        message: `${req.user.name} (${actorLabel(req.user)}) requested an account for ${user.name} as ${actorLabel(user)}${user.district ? `, ${user.district}` : ''}.`,
-        emailDescription: 'A new user account has been requested and is waiting for your approval. The invitation is sent only after you approve it.',
-        subject: 'Approval Required: SARRA User Account Request',
-        referenceNo: user.email,
-        projectTitle: user.name,
-        actorName: req.user.name,
-        actorRole: actorLabel(req.user),
-        status: 'PENDING_APPROVER',
-        eventDate: new Date(),
-        relatedResource: 'User',
-        relatedId: user._id,
-        priority: 'HIGH',
-        primaryLabel: 'Review Request',
-        linkFor: (recipient) => (recipient.role === 'DD_LEVEL' ? '/dashboard/dd/users' : '/dashboard/admin/users'),
-      });
-    } catch (err) {
-      logger.error(`User request saved but notification failed: ${err.message}`);
-    }
+  if (!direct) {
+    await notifyKeepers(user, {
+      actor: req.user,
+      title: `Account request: ${user.name}`,
+      message: `${req.user.name} (${actorLabel(req.user)}) requested an account for ${user.name} as ${actorLabel(user)}${user.district ? `, ${user.district}` : ''}.`,
+      emailDescription: 'A new user account has been requested and is waiting for your approval. The invitation is sent only after you approve it.',
+    });
   }
 
   res
     .status(HTTP_STATUS.CREATED)
-    .json(new ApiResponse(HTTP_STATUS.CREATED, user, scope.direct ? 'Invitation sent successfully' : 'Account requested. It will be invited once the Approver approves it.'));
+    .json(new ApiResponse(HTTP_STATUS.CREATED, user, direct ? 'Invitation sent successfully' : `Account requested. It will be invited once ${keeperLabel(user)} approves it.`));
+});
+
+/**
+ * POST /auth/register (public) — someone registers themselves. The account cannot sign in
+ * until its approver approves it (see userAccess.service for who that is).
+ */
+export const registerSelfHandler = asyncHandler(async (req, res) => {
+  const user = await registerSelf(req.body, keeperOf(req.body));
+  res.locals.auditUser = { id: user._id, role: user.role };
+  res.locals.auditTargetId = user._id;
+  res.locals.auditMetadata = { selfRegistered: true, role: user.role, workflowRole: user.workflowRole, district: user.district };
+  await notifyKeepers(user, {
+    title: `Registration: ${user.name}`,
+    message: `${user.name} registered as ${actorLabel(user)}${user.district ? `, ${user.district}` : ''}${user.department ? ` (${user.department})` : ''}. Approve or reject it under User Management.`,
+    emailDescription: 'Someone has registered for a SARRA MIS account and is waiting for your approval. They can sign in only after you approve it.',
+  });
+  const approver = keeperLabel(user);
+  res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, { name: user.name, email: user.email, approver }, `Registration received. It goes to ${approver}; you can sign in once it is approved.`));
 });
 
 const loadTarget = async (id) => {
@@ -77,14 +112,15 @@ const loadTarget = async (id) => {
   return user;
 };
 
-/** PATCH /users/:id/approve — the tier Approver approves an account request */
+/** PATCH /users/:id/approve — the account's approver approves a request (invitation sent) or a registration (can sign in) */
 export const approveUserHandler = asyncHandler(async (req, res) => {
   const target = await loadTarget(req.params.id);
-  if (!canDecide(req.user, target)) throw new ApiError(HTTP_STATUS.FORBIDDEN, target.approval?.status === 'PENDING' ? 'Only the Approver of the requesting tier can approve this account, and never the person who requested it.' : 'This account is not awaiting approval.');
-  const user = await approveUserRequest(target, req.user, req.body?.note);
+  if (!canDecide(req.user, target)) throw new ApiError(HTTP_STATUS.FORBIDDEN, target.approval?.status === 'PENDING' ? `Only ${keeperLabel(target)} (or the HQ Administrator) can approve this account, and never the person who requested it.` : 'This account is not awaiting approval.');
+  const selfRegistered = Boolean(target.approval?.selfRegistered);
+  const user = selfRegistered ? await approveRegistration(target, req.user, req.body?.note) : await approveUserRequest(target, req.user, req.body?.note);
   res.locals.auditTargetId = user._id;
-  res.locals.auditMetadata = { targetEmail: user.email, role: user.role, workflowRole: user.workflowRole };
-  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, user, 'Account approved and invitation sent'));
+  res.locals.auditMetadata = { targetEmail: user.email, role: user.role, workflowRole: user.workflowRole, selfRegistered };
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, user, selfRegistered ? 'Registration approved. The user can now sign in.' : 'Account approved and invitation sent'));
 });
 
 /** PATCH /users/:id/reject — the tier Approver rejects an account request */
@@ -126,10 +162,15 @@ export const getUsers = asyncHandler(async (req, res) => {
   const data = result.data.map((user) => ({
     ...user,
     roleLabel: actorLabel(user),
+    approverLabel: keeperLabel(user),
     canApprove: canDecide(req.user, user),
     canManage: canManageStatus(req.user, user),
   }));
-  const pendingApproval = await User.countDocuments({ ...scope, 'approval.status': 'PENDING' });
+  // Requests this user can decide; for a Maker, the requests waiting in their scope.
+  const kept = keptFilter(req.user);
+  const pendingApproval = await User.countDocuments(kept
+    ? { $and: [scope, kept, { 'approval.status': 'PENDING', 'approval.requestedBy': { $ne: req.user._id }, _id: { $ne: req.user._id } }] }
+    : { ...scope, 'approval.status': 'PENDING' });
 
   res.status(HTTP_STATUS.OK).json({
     ...new ApiResponse(HTTP_STATUS.OK, data, 'Users fetched successfully', result.pagination),

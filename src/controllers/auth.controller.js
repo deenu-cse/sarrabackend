@@ -23,11 +23,6 @@ const cookieOptions = {
   maxAge: parseInt(process.env.JWT_REFRESH_EXPIRES_IN) * 24 * 60 * 60 * 1000
 };
 
-export const register = asyncHandler(async (req, res) => {
-  const user = await registerUser(req.body);
-  res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, user, 'User registered successfully'));
-});
-
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
   const ip = req.ip || req.connection.remoteAddress;

@@ -100,11 +100,14 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
-    // Accounts requested by a tier Maker wait for that tier's Approver before the
-    // invitation goes out. Accounts without this record were created directly.
+    // Accounts requested by a Maker, or registered by the person themselves, wait for the
+    // account's keeper (userAccess.service): DISTRICT = its District Approver, HQ = the HQ
+    // Approver, ADMIN = the HQ Administrator. Accounts without this record were created directly.
     approval: {
       status: { type: String, enum: ['PENDING', 'APPROVED', 'REJECTED'] },
-      tier: { type: String, enum: ['HQ', 'DISTRICT'] },
+      tier: { type: String, enum: ['HQ', 'DISTRICT', 'ADMIN'] },
+      // Registered on the public registration page (with their own password); no invitation is sent.
+      selfRegistered: { type: Boolean, default: undefined },
       requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
       requestedAt: Date,
       decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

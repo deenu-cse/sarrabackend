@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import {
-  register,
   login,
   refreshToken,
   logout,
@@ -14,10 +13,13 @@ import {
   bootstrapAdmin
 } from '../controllers/auth.controller.js';
 import { verifyAccessToken } from '../middlewares/auth.middleware.js';
+import { registerLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { resolveDepartment } from '../middlewares/department.middleware.js';
+import { registerSelfHandler } from '../controllers/admin.controller.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import { auditLog } from '../middlewares/audit.middleware.js';
 import {
-  registerSchema,
+  selfRegisterSchema,
   loginSchema,
   changePasswordSchema,
   forgotPasswordSchema,
@@ -39,7 +41,8 @@ router.post('/reset-password', validate(resetPasswordSchema), auditLog('PASSWORD
 router.post('/verify-invite-otp', validate(verifyInviteOtpSchema), verifyInviteOtpHandler);
 router.post('/accept-invite', validate(acceptInviteSchema), auditLog('PASSWORD_CHANGE'), acceptInviteHandler);
 
-router.post('/register', validate(registerSchema), auditLog('USER_CREATE'), register);
+// Public self-registration: the account waits for its approver and cannot sign in until approved.
+router.post('/register', registerLimiter, validate(selfRegisterSchema), resolveDepartment, auditLog('USER_REQUEST'), registerSelfHandler);
 router.post('/bootstrap', auditLog('BOOTSTRAP'), bootstrapAdmin);
 
 router.use(verifyAccessToken);

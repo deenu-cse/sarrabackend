@@ -254,6 +254,14 @@ export const createRevision = asyncHandler(async (req, res) => {
   res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, revision, 'Revision sent to the HQ Checker'));
 });
 
+/** PATCH /:id/admin-edit — the HQ Administrator changes the project directly (recorded in its history) */
+export const adminEditProject = asyncHandler(async (req, res) => {
+  const { project, changes, reason } = await revisions.adminEditProject(req.params.id, req.body || {}, req.user);
+  res.locals.auditTargetId = project._id;
+  res.locals.auditMetadata = { projectId: project.projectId, changes, reason, totalLakh: project.totalSanctionedBudgetLakh };
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, { _id: project._id, projectId: project.projectId, changes }, `Project changed: ${changes.join('; ')}`));
+});
+
 /** PATCH /revisions/:revisionId/verify — HQ Checker */
 export const verifyRevision = asyncHandler(async (req, res) => {
   const { revision, project } = await revisions.verifyRevision(req.params.revisionId, req.body?.note, req.user);

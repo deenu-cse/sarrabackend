@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { verifyAccessToken } from '../middlewares/auth.middleware.js';
-import { requireRole } from '../middlewares/role.middleware.js';
+import { requirePureSuperAdmin, requireRole } from '../middlewares/role.middleware.js';
 import { auditLog } from '../middlewares/audit.middleware.js';
 import USER_ROLES from '../constants/roles.constants.js';
 import { upload } from '../middlewares/upload.middleware.js';
@@ -73,5 +73,9 @@ router.delete('/:id', makers, auditLog('MPR_DRAFT_DISCARD'), ctrl.deleteDraft);
 router.patch('/:id/forward', tiers, auditLog('MPR_FORWARD'), ctrl.forwardMpr);
 router.patch('/:id/return', tiers, auditLog('MPR_RETURN'), ctrl.returnMpr);
 router.patch('/:id/reject', tiers, auditLog('MPR_REJECT'), ctrl.rejectMpr);
+
+// HQ Administrator: correct the figures of a filed report at any stage (checked again in the service)
+router.get('/:id/correction', requirePureSuperAdmin, ctrl.getCorrectionForm);
+router.patch('/:id/admin-correct', requirePureSuperAdmin, auditLog('MPR_ADMIN_CORRECT'), ctrl.adminCorrectMpr);
 
 export default router;

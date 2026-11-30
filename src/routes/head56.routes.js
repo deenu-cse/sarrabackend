@@ -60,11 +60,14 @@ router.post('/reports/:id/documents', tiers, documentFiles, auditLog('H56_DOCUME
 router.delete('/reports/:id/documents/:documentId', tiers, auditLog('H56_DOCUMENT'), ctrl.removeDocument);
 
 // Review chain: PIA Checker → PIA Approver → District Technical Staff → District Checker → District Approver
-//               → HQ Maker → HQ Checker → HQ Approver; reopening by the HQ Approver
+//               → HQ Maker → HQ Checker → HQ Approver; reopening by the HQ Approver or HQ Administrator
 router.patch('/reports/:id/forward', tiers, auditLog('H56_MPR_FORWARD'), ctrl.forwardReport);
 router.patch('/reports/:id/return', tiers, auditLog('H56_MPR_RETURN'), ctrl.returnReport);
 router.patch('/reports/:id/reject', tiers, auditLog('H56_MPR_REJECT'), ctrl.rejectReport);
 router.patch('/reports/:id/reopen', hq, auditLog('H56_MPR_REOPEN'), ctrl.reopenReport);
+// HQ Administrator: correct the latest filed report of a unit at any stage (checked again in the service)
+router.get('/reports/:id/correction', hq, ctrl.getCorrectionForm);
+router.patch('/reports/:id/admin-correct', hq, auditLog('H56_ADMIN_CORRECT'), ctrl.adminCorrectReport);
 
 // Dashboard, Prarup-2 statement and the monthly CEO / ACEO / CFO review
 router.get('/dashboard', readers, ctrl.getDashboard);

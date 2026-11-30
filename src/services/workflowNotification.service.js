@@ -427,6 +427,17 @@ export const notifyProjectMpr = async ({ mpr, actor, event }) => {
       primaryLabel: 'Open MPR',
     });
   }
+  if (event === 'ADMIN_CORRECTED') {
+    return safeNotify(maker, {
+      ...common,
+      title: `${mpr.mprNo} corrected by the HQ Administrator`,
+      message: `The figures of your ${period} progress report for ${mpr.departmentName} were corrected by ${common.actorName} (HQ Administrator): ${mpr.correctionReason || 'see the report history'}.`,
+      emailDescription: 'The HQ Administrator has corrected the figures of your monthly progress report. The reason is recorded in the report history. Its approval status is unchanged.',
+      subject: `MPR Corrected by HQ: ${mpr.mprNo}`,
+      priority: 'NORMAL',
+      primaryLabel: 'Open MPR',
+    });
+  }
   if (event === 'VERIFIED') {
     return safeNotify(maker, {
       ...common,
