@@ -73,6 +73,14 @@ export const loginUser = async (email, password, ip, userAgent) => {
     throw new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Invalid credentials');
   }
 
+  // A self-registration signs in only after its approver has approved it.
+  if (user.approval?.status === 'PENDING') {
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, 'Your registration is waiting for approval. You can sign in once it is approved.', { code: 'APPROVAL_PENDING' });
+  }
+  if (user.approval?.status === 'REJECTED') {
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, `Your registration was not approved${user.approval.note ? `: ${user.approval.note}` : '.'}`, { code: 'APPROVAL_REJECTED' });
+  }
+
   if (user.invitePending) {
     throw new ApiError(
       HTTP_STATUS.FORBIDDEN,
@@ -363,6 +371,73 @@ export const approveUserRequest = async (user, approver, note) => {
   user.approval.note = String(note ?? '').trim().slice(0, 500) || undefined;
   await user.save({ validateBeforeSave: false });
   await sendInvitation(user, approver);
+  return toPublicUser(user);
+};
+
+/**
+ * Someone registers themselves. The account is saved with their own password but
+ * cannot sign in until its keeper (see userAccess.service) approves it. A rejected
+ * registration for the same email may be made again; any other existing email is refused.
+ */
+export const registerSelf = async (data, keeper, { emailVerified = false, phoneVerified = false } = {}) => {
+  const email = data.email.toLowerCase().trim();
+  const existing = await User.findOne({ email });
+  const retry = existing?.approval?.selfRegistered && existing.approval.status === 'REJECTED';
+  if (existing && !retry) {
+    throw new ApiError(HTTP_STATUS.CONFLICT, existing.approval?.status === 'PENDING'
+      ? 'A registration for this email is already waiting for approval.'
+      : 'An account with this email already exists. Sign in, or use "Forgot password".');
+  }
+  const payload = {
+    name: data.name.trim(),
+    email,
+    role: data.role,
+    workflowRole: data.workflowRole || null,
+    district: data.district || null,
+    department: data.department || null,
+    departmentOther: data.departmentOther || undefined,
+    designation: data.designation || undefined,
+    phone: data.phone || undefined,
+    employeeId: data.employeeId || undefined,
+    emailVerifiedAt: emailVerified ? new Date() : undefined,
+    phoneVerifiedAt: phoneVerified ? new Date() : undefined,
+    password: data.password,
+    invitePending: false,
+    isActive: true,
+    accountStatus: 'ACTIVE',
+    deactivatedAt: undefined,
+    deactivationReason: undefined,
+    loginAttempts: 0,
+    lockUntil: undefined,
+    approval: { status: 'PENDING', tier: keeper, selfRegistered: true, requestedAt: new Date() },
+  };
+  let user;
+  if (retry) {
+    Object.assign(existing, payload);
+    user = await existing.save();
+  } else {
+    user = await User.create(payload);
+  }
+  return toPublicUser(user);
+};
+
+/** The keeper approves a self-registration: the person can now sign in with the password they chose. */
+export const approveRegistration = async (user, approver, note) => {
+  user.approval.status = 'APPROVED';
+  user.approval.decidedBy = approver._id;
+  user.approval.decidedAt = new Date();
+  user.approval.note = String(note ?? '').trim().slice(0, 500) || undefined;
+  await user.save({ validateBeforeSave: false });
+  try {
+    await sendEmail({
+      to: user.email,
+      subject: 'SARRA MIS — your registration is approved',
+      template: 'welcomeUser.html',
+      data: { name: user.name, roleLabel: roleLabelOf(user), loginLink: `${getFrontendUrl()}/login`, year: new Date().getFullYear() },
+    });
+  } catch (err) {
+    console.error('[approveRegistration] Approval email could not be sent:', err.message);
+  }
   return toPublicUser(user);
 };
 

@@ -69,7 +69,7 @@ const withDepartments = ({ departmentAllocations, ...row }) => ({
  */
 const transition = async (projectId, from, { set = {}, unset = {}, step, guard = {} }) => {
   if (!mongoose.isValidObjectId(projectId)) throw notFound();
-  const update = { $set: set, $push: { workflowHistory: step } };
+  const update = { $set: set, $push: { workflowHistory: Array.isArray(step) ? { $each: step } : step } };
   if (Object.keys(unset).length) update.$unset = unset;
   const updated = await ProjectSanction.findOneAndUpdate({ _id: projectId, status: from, ...guard }, update, { new: true });
   if (updated) return updated;
@@ -102,7 +102,11 @@ export const checkerVerify = async (projectId, checkerUser, note) => {
   });
 };
 
-/** HQ Approver sanctions the project. The Sanction ID is generated here. */
+/**
+ * HQ Approver sanctions the project. The Sanction ID is generated here, and the project goes
+ * straight to its District SARRA Centre (District Maker) — SARRA, Dec 2026: no separate
+ * forwarding by the HQ Maker. Projects sanctioned before that may still be forwarded below.
+ */
 export const approverApprove = async (projectId, approverUser, note, documents) => {
   if (!isHq(approverUser, APPROVER)) throw forbidden('Only the HQ Approver can sanction a project.');
   const project = await loadAt(projectId, S.PENDING_APPROVER);
@@ -112,12 +116,19 @@ export const approverApprove = async (projectId, approverUser, note, documents) 
   }
   const sanctionId = project.sanctionId || await generateSanctionId(project.district);
   const text = clean(note, 1000);
-  const set = { sanctionId, status: S.SANCTIONED, approverUserId: approverUser._id, approverNote: text, approverAt: new Date() };
+  const now = new Date();
+  const set = {
+    sanctionId, status: S.FORWARDED_TO_DISTRICT, approverUserId: approverUser._id, approverNote: text, approverAt: now,
+    forwardedToDistrict: project.district, forwardedToDistrictAt: now, forwardedToDistrictBy: approverUser._id,
+  };
   if (documents?.secretariatApprovalOrder) set.secretariatApprovalOrder = documents.secretariatApprovalOrder;
   if (documents?.stateSanctionOrder) set.stateSanctionOrder = documents.stateSanctionOrder;
   return transition(projectId, S.PENDING_APPROVER, {
     set,
-    step: historyStep(approverUser, 'APPROVED', text ? `Sanctioned. Sanction ID: ${sanctionId}. ${text}` : `Sanctioned. Sanction ID: ${sanctionId}`),
+    step: [
+      historyStep(approverUser, 'APPROVED', text ? `Sanctioned. Sanction ID: ${sanctionId}. ${text}` : `Sanctioned. Sanction ID: ${sanctionId}`),
+      historyStep(approverUser, 'FORWARDED_TO_DISTRICT', `Sent to ${project.district} District SARRA Centre on sanction`),
+    ],
   });
 };
 
@@ -144,7 +155,7 @@ export const rejectSanction = async (projectId, user, reason) => {
   });
 };
 
-/** HQ Maker forwards the sanctioned project to the concerned District SARRA Centre. */
+/** HQ Maker forwards a project sanctioned before Dec 2026 (still at SANCTIONED) to its District SARRA Centre. */
 export const forwardToDistrict = async (projectId, stateUser) => {
   if (!isHq(stateUser, MAKER)) throw forbidden('Only the HQ Maker can forward a sanctioned project to the district.');
   const project = await loadAt(projectId, S.SANCTIONED);

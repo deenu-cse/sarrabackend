@@ -141,7 +141,7 @@ const toDate = (value, label) => {
   return date;
 };
 
-const validateApprovalDates = (raw = {}) => {
+export const validateApprovalDates = (raw = {}) => {
   const dlec = toDate(raw.dlec, 'DLEC approval date');
   const slec = toDate(raw.slec, 'SLEC approval date');
   const hpc = toDate(raw.hpc, 'HPC approval date');
@@ -152,7 +152,7 @@ const validateApprovalDates = (raw = {}) => {
   return { dlec, slec, hpc };
 };
 
-const validateProjectName = (raw) => {
+export const validateProjectName = (raw) => {
   const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
   if (!name) throw bad('Project name is required.');
   if (name.length < 3) throw bad('Project name must be at least 3 characters.');

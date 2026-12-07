@@ -132,10 +132,10 @@ const PROJECT_EVENTS = {
   PROJECT_APPROVED: {
     to: (p) => User.find({ ...activeUserQuery, _id: p.makerUserId }),
     title: (ref) => `Project sanctioned: ${ref}`,
-    message: (p, actor) => `${p.projectTitle || 'The project'} was sanctioned by ${actor}. Forward it to ${p.district} district.`,
-    email: 'Your project has been sanctioned and its Sanction ID issued. Please forward it to the concerned District SARRA Centre.',
+    message: (p, actor) => `${p.projectTitle || 'The project'} was sanctioned by ${actor} and sent to the ${p.district} District SARRA Centre.`,
+    email: 'Your project has been sanctioned and its Sanction ID issued. It has gone straight to the concerned District SARRA Centre; nothing more is needed from you.',
     subject: (ref) => `Project Sanctioned: ${ref}`,
-    priority: 'HIGH', cta: 'Forward to District',
+    priority: 'NORMAL', cta: 'Open Project',
   },
   PROJECT_REJECTED: {
     to: (p) => User.find({ ...activeUserQuery, _id: p.makerUserId }),
@@ -424,6 +424,17 @@ export const notifyProjectMpr = async ({ mpr, actor, event }) => {
       emailDescription: 'Your monthly progress report has been rejected with a recorded reason. A fresh report can be filed for the same month.',
       subject: `MPR Rejected: ${mpr.mprNo}`,
       priority: 'HIGH',
+      primaryLabel: 'Open MPR',
+    });
+  }
+  if (event === 'ADMIN_CORRECTED') {
+    return safeNotify(maker, {
+      ...common,
+      title: `${mpr.mprNo} corrected by the HQ Administrator`,
+      message: `The figures of your ${period} progress report for ${mpr.departmentName} were corrected by ${common.actorName} (HQ Administrator): ${mpr.correctionReason || 'see the report history'}.`,
+      emailDescription: 'The HQ Administrator has corrected the figures of your monthly progress report. The reason is recorded in the report history. Its approval status is unchanged.',
+      subject: `MPR Corrected by HQ: ${mpr.mprNo}`,
+      priority: 'NORMAL',
       primaryLabel: 'Open MPR',
     });
   }

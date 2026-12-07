@@ -96,10 +96,18 @@ const trendOf = (reports, now = new Date()) => {
 };
 
 /** How many reports are waiting at each review stage. */
-const pendingByStage = (reports) => IN_REVIEW.map((status) => {
-  const waiting = reports.filter((r) => r.status === status);
-  return { status, label: statusLabel(status), owner: stageOwner(status), count: waiting.length, oldestDays: waiting.reduce((max, r) => Math.max(max, daysSince(r.stageEnteredAt || r.updatedAt)), 0) };
-});
+/**
+ * Reports waiting at each step: with the PIA Maker (drafts and reports returned for
+ * correction, PIA entry), then every review step of the PIA, District and HQ chain.
+ */
+const pendingByStage = (reports) => {
+  const row = (status, label, owner, waiting) => ({ status, label, owner, count: waiting.length, oldestDays: waiting.reduce((max, r) => Math.max(max, daysSince(r.stageEnteredAt || r.updatedAt)), 0) });
+  const atPiaMaker = reports.filter((r) => [R.DRAFT, R.RETURNED_FOR_CORRECTION].includes(r.status) && (r.entryMode || 'PIA') !== 'DISTRICT');
+  return [
+    row('WITH_PIA_MAKER', 'With the PIA Maker', 'PIA Maker', atPiaMaker),
+    ...IN_REVIEW.map((status) => row(status, statusLabel(status), stageOwner(status), reports.filter((r) => r.status === status))),
+  ];
+};
 
 const deadlineHeader = (dl, settings) => ({
   label: periodLabel(dl.period),
@@ -355,7 +363,7 @@ const districtHome = async (user) => {
     tasks,
     projects: rows,
     officers: officerRows,
-    pendingByStage: pendingByStage(visibleReports).filter((row) => row.count > 0),
+    pendingByStage: pendingByStage(visibleReports),
     reviewQueue: queue.slice(0, 8).map((r) => reportRow(r, reportHref)),
     trend: trendOf(reports),
   };
@@ -498,9 +506,10 @@ const stateHome = async (user) => {
     },
     tasks,
     pipeline: [...PIPELINE.map(([status, label]) => ({ status, label, count: withStatus(status).filter((p) => !isClosed(p)).length })), { status: 'CLOSED', label: 'Closed', count: closed.length }, { status: S.REJECTED, label: 'Returned to Maker', count: returned.length }],
-    pendingByStage: pendingByStage(filedReports),
+    pendingByStage: pendingByStage(reports),
     reviewQueue: queue.slice(0, 8).map((r) => reportRow(r, reportHref)),
-    recentProjects: projects.slice(0, 7).map((p) => ({ id: String(p._id), code: codeOf(p), name: p.projectTitle || '', district: p.district, status: p.status, closed: isClosed(p), totalLakh: p.totalSanctionedBudgetLakh || 0, updatedAt: p.updatedAt, href: projectHref(p) })),
+    // The 10 most recently created projects, with where each stands.
+    recentProjects: [...projects].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 10).map((p) => ({ id: String(p._id), code: codeOf(p), name: p.projectTitle || '', district: p.district, status: p.status, closed: isClosed(p), totalLakh: p.totalSanctionedBudgetLakh || 0, createdAt: p.createdAt, updatedAt: p.updatedAt, href: projectHref(p) })),
     districts: districtRows(live, reports),
     trend: trendOf(reports),
     users,

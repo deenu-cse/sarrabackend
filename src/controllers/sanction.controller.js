@@ -128,7 +128,9 @@ export const approveSanction = asyncHandler(async (req, res) => {
 
   const sanction = found(await sanctionService.approverApprove(req.params.id, req.user, req.body.note, documents));
   await notify({ project: sanction, actor: req.user, event: 'PROJECT_APPROVED' });
-  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, sanction, `Project sanctioned. Sanction ID: ${sanction.sanctionId}`));
+  // Sanctioned projects go straight to the District SARRA Centre.
+  await notify({ project: sanction, actor: req.user, event: 'PROJECT_FORWARDED_DISTRICT' });
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, sanction, `Project sanctioned (Sanction ID: ${sanction.sanctionId}) and sent to the ${sanction.district} District SARRA Centre`));
 });
 
 /** PATCH /:id/reject — HQ Checker / Approver returns the project to the Maker with an objection */
@@ -252,6 +254,14 @@ export const createRevision = asyncHandler(async (req, res) => {
   res.locals.auditMetadata = { revisionNo: revision.revisionNo, reason: revision.reason, beforeTotalLakh: revision.beforeTotalLakh, proposedTotalLakh: revision.proposedTotalLakh };
   await notify({ project, actor: req.user, event: 'REVISION_SUBMITTED' });
   res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, revision, 'Revision sent to the HQ Checker'));
+});
+
+/** PATCH /:id/admin-edit — the HQ Administrator changes the project directly (recorded in its history) */
+export const adminEditProject = asyncHandler(async (req, res) => {
+  const { project, changes, reason } = await revisions.adminEditProject(req.params.id, req.body || {}, req.user);
+  res.locals.auditTargetId = project._id;
+  res.locals.auditMetadata = { projectId: project.projectId, changes, reason, totalLakh: project.totalSanctionedBudgetLakh };
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, { _id: project._id, projectId: project.projectId, changes }, `Project changed: ${changes.join('; ')}`));
 });
 
 /** PATCH /revisions/:revisionId/verify — HQ Checker */

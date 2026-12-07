@@ -6,7 +6,7 @@ import User from '../models/User.model.js';
 import { PROJECT_MPR_STATUS, MPR_STATUS_LABELS } from '../models/ProjectMPR.model.js';
 import { H56_LEVELS } from '../models/Head56Item.model.js';
 import { TIERS, WORKFLOW_ROLES } from '../constants/roles.constants.js';
-import { actorLabel, isHq, sameId } from '../utils/access.js';
+import { actorLabel, isHq, isSystemAdmin, sameId } from '../utils/access.js';
 import {
   REVIEW_STAGES, WITH_MAKER, canActOnStage, chainOf, firstStageOf, queueFilterFor, stageOwner, statusQuery,
 } from './mprWorkflow.js';
@@ -561,7 +561,9 @@ export const getReport = async (id, user) => {
   const stage = REVIEW_STAGES[mpr.status];
   const mayAct = Boolean(stage) && canActOnStage(user, mpr);
   const verified = mpr.status === S.VERIFIED_BY_STATE;
-  const hqApprover = isHq(user, APPROVER);
+  // The HQ Approver, and the HQ Administrator, may reopen the latest verified report.
+  const reopener = isHq(user, APPROVER) || isSystemAdmin(user);
+  const admin = isSystemAdmin(user);
   const previous = neighbours.filter((r) => r.periodIndex < mpr.periodIndex).sort((a, b) => b.periodIndex - a.periodIndex)[0];
   const next = neighbours.filter((r) => r.periodIndex > mpr.periodIndex).sort((a, b) => a.periodIndex - b.periodIndex)[0];
   const laterBlock = 'A later month has already been filed for this unit, so this report can no longer be returned, rejected or reopened.';
@@ -613,8 +615,11 @@ export const getReport = async (id, user) => {
       canEdit: maker && WITH_MAKER.includes(mpr.status) && !review,
       canDelete: maker && mpr.status === S.DRAFT,
       canManageDocuments: maker && WITH_MAKER.includes(mpr.status) && !review,
-      canReopen: hqApprover && verified && latest && !review,
-      reopenBlockedReason: hqApprover && verified ? (review ? 'The month has been reviewed. Withdraw the monthly review first.' : !latest ? laterBlock : null) : null,
+      canReopen: reopener && verified && latest && !review,
+      reopenBlockedReason: reopener && verified ? (review ? 'The month has been reviewed. Withdraw the monthly review first.' : !latest ? laterBlock : null) : null,
+      // HQ Administrator: correct the figures of the latest filed report at any stage.
+      canCorrect: admin && ![S.DRAFT, S.REJECTED].includes(mpr.status) && latest && !review,
+      correctBlockedReason: admin && ![S.DRAFT, S.REJECTED].includes(mpr.status) ? (review ? 'The month has been reviewed. Withdraw the monthly review first.' : !latest ? 'A later month has already been filed for this unit. Only the latest report can be corrected.' : null) : null,
     },
   };
 };
@@ -712,12 +717,73 @@ export const rejectReport = async (id, reason, user) => {
   return updated;
 };
 
+// ─── HQ Administrator: correct a filed report ────────────────────────────────
+
 /**
- * Authorised reopening of a verified (locked) report by the HQ Approver: it goes
- * back to its Maker for correction and through the whole chain again.
+ * A filed report the HQ Administrator may correct: not a draft or a rejected report, the
+ * latest month of its unit (later months carry its figures forward, the same rule as for
+ * returning and reopening), and a month that has not been reviewed and closed.
+ */
+const loadForCorrection = async (id, user) => {
+  if (!isSystemAdmin(user)) throw forbidden('Only the HQ Administrator can correct a filed report.');
+  if (!isValidId(id)) throw notFound('Report not found.');
+  const mpr = await Head56Mpr.findById(id);
+  if (!mpr) throw notFound('Report not found.');
+  if ([S.DRAFT, S.REJECTED].includes(mpr.status)) throw conflict('Only a filed report can be corrected. A draft is still with its Maker and a rejected report is closed.', 'NOT_CORRECTABLE');
+  if (await reviewOf(mpr.periodIndex)) throw conflict('This month has been reviewed and closed. Withdraw the monthly review before correcting a report.', 'MONTH_REVIEWED');
+  if (!(await isLatestOfUnit(mpr))) throw conflict('A later month has already been filed for this unit. Only the latest report of a unit can be corrected.', 'LATER_REPORT_EXISTS');
+  return mpr;
+};
+
+/** The figures of a filed report for the HQ Administrator to correct. */
+export const getCorrectionForm = async (id, user) => {
+  const mpr = await loadForCorrection(id, user);
+  const unit = unitOfDoc(mpr);
+  const current = new Map(mpr.lines.map((line) => [line.code, line]));
+  const { allocation, rows } = await buildRows(unit, periodOfDoc(mpr), current);
+  if (!allocation) throw conflict('The allocation of this unit is no longer published.', 'NO_ALLOCATION');
+  return {
+    id: String(mpr._id),
+    mprNo: mpr.mprNo,
+    status: mpr.status,
+    statusLabel: MPR_STATUS_LABELS[mpr.status],
+    unitName: mpr.unitName,
+    period: periodDto(periodOfDoc(mpr)),
+    remarks: mpr.remarks || '',
+    rows: rows.map(withColumns),
+    totals: totalsOf(rows),
+  };
+};
+
+/**
+ * The HQ Administrator corrects this month's figures of a filed report at any stage. The
+ * status and approval chain stay as they are; the targets are checked as for the Maker and
+ * the reason is recorded in the report history.
+ */
+export const adminCorrectReport = async (id, body = {}, user) => {
+  const reason = clean(body.reason, 1000);
+  if (reason.length < 10) throw bad('Give the reason for the correction (at least 10 characters).');
+  const mpr = await loadForCorrection(id, user);
+  const { allocation, rows } = await buildRows(unitOfDoc(mpr), periodOfDoc(mpr));
+  if (!allocation) throw conflict('The allocation of this unit is no longer published.', 'NO_ALLOCATION');
+  const lines = validateFigures(rows, body.lines);
+  const set = { lines, totals: totalsOf(lines), allocationId: allocation._id, allocationVersion: allocation.published.version };
+  if (typeof body.remarks === 'string') set.remarks = clean(body.remarks, 2000);
+  const updated = await Head56Mpr.findOneAndUpdate(
+    { _id: mpr._id, status: mpr.status },
+    { $set: set, $push: { revisionHistory: historyEntry(user, { status: mpr.status, action: 'ADMIN_CORRECTED', level: 'STATE', note: `Figures corrected by the HQ Administrator: ${reason}` }) } },
+    { new: true },
+  );
+  if (!updated) throw conflict('The report changed while you were correcting it. Please reload.', 'STALE');
+  return { mpr: updated, reason };
+};
+
+/**
+ * Authorised reopening of a verified (locked) report by the HQ Approver or the HQ
+ * Administrator: it goes back to its Maker for correction and through the whole chain again.
  */
 export const reopenReport = async (id, reason, user) => {
-  if (!isHq(user, APPROVER)) throw forbidden('Only the HQ Approver can reopen a verified report.');
+  if (!isHq(user, APPROVER) && !isSystemAdmin(user)) throw forbidden('Only the HQ Approver or the HQ Administrator can reopen a verified report.');
   const text = clean(reason, 1000);
   if (text.length < 10) throw bad('Give the reason for reopening the report (at least 10 characters).');
   if (!isValidId(id)) throw notFound('Report not found.');

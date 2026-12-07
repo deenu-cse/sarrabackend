@@ -37,9 +37,58 @@ export const registerSchema = Joi.object({
   workflowRole: workflowRoleRule
 });
 
+/**
+ * Public self-registration. Any tier's Maker, Checker or Approver, or an M&E officer;
+ * never an administrator. The account waits for its approver before it can sign in.
+ */
+export const selfRegisterSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(100).required(),
+  email: Joi.string().email().trim().max(120).required(),
+  password: Joi.string().min(8).max(128).pattern(/[A-Za-z]/).pattern(/\d/).required()
+    .messages({ 'string.pattern.base': 'The password needs at least one letter and one number' }),
+  role: Joi.string().valid(USER_ROLES.SUPER_ADMIN, USER_ROLES.DD_LEVEL, USER_ROLES.PIA_OFFICER, USER_ROLES.MND_OFFICER).required(),
+  workflowRole: Joi.any().when('role', {
+    is: Joi.string().valid(USER_ROLES.SUPER_ADMIN, USER_ROLES.DD_LEVEL, USER_ROLES.PIA_OFFICER),
+    then: WORKFLOW_ROLE.required().messages({ 'any.required': 'Select Maker, Checker or Approver' }),
+    otherwise: Joi.any().valid(null, '').optional(),
+  }),
+  district: Joi.string().valid(...DISTRICTS).when('role', {
+    is: Joi.string().valid(USER_ROLES.PIA_OFFICER, USER_ROLES.DD_LEVEL),
+    then: Joi.required(),
+    otherwise: Joi.optional().allow(null, ''),
+  }),
+  department: Joi.string().trim().max(80).when('role', {
+    is: USER_ROLES.PIA_OFFICER,
+    then: Joi.required(),
+    otherwise: Joi.optional().allow(null, ''),
+  }),
+  // A PIA of "Other Department/Organization" writes the name of their department or organisation.
+  departmentOther: Joi.string().trim().max(120).optional().allow(''),
+  designation: Joi.string().trim().max(80).optional().allow(''),
+  phone: Joi.string().trim().max(20).required().messages({ 'any.required': 'Enter your mobile number', 'string.empty': 'Enter your mobile number' }),
+  employeeId: Joi.string().trim().max(30).optional().allow(''),
+  // The codes sent to the email (and mobile) for this registration
+  challengeId: Joi.string().trim().max(40).required().messages({ 'any.required': 'Verify your email address first' }),
+  emailOtp: Joi.string().trim().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'The email code has 6 digits', 'any.required': 'Enter the code sent to your email' }),
+  phoneOtp: Joi.string().trim().pattern(/^\d{6}$/).optional().allow('').messages({ 'string.pattern.base': 'The mobile code has 6 digits' }),
+  declaration: Joi.boolean().valid(true).required().messages({ 'any.only': 'Confirm that all the information is correct', 'any.required': 'Confirm that all the information is correct' }),
+});
+
+/** Ask for the registration codes: after the picture captcha. */
+export const registrationOtpSchema = Joi.object({
+  name: Joi.string().trim().max(100).optional().allow(''),
+  email: Joi.string().email().trim().max(120).required(),
+  phone: Joi.string().trim().max(20).required(),
+  captchaToken: Joi.string().max(2000).required(),
+  captchaAnswer: Joi.string().trim().max(20).required(),
+});
+
 export const loginSchema = Joi.object({
   email: Joi.string().email().trim().required(),
-  password: Joi.string().required()
+  password: Joi.string().required(),
+  // Picture captcha (services/captcha.service)
+  captchaToken: Joi.string().max(2000).optional().allow(''),
+  captchaAnswer: Joi.string().trim().max(20).optional().allow(''),
 });
 
 export const changePasswordSchema = Joi.object({

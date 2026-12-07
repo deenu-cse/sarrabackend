@@ -171,6 +171,21 @@ export const rejectMpr = asyncHandler(async (req, res) => {
   ok(res, { id: String(mpr._id), status: mpr.status }, 'MPR rejected');
 });
 
+/** GET /:id/correction — the figures of a filed report, for the HQ Administrator to correct */
+export const getCorrectionForm = asyncHandler(async (req, res) => {
+  ok(res, await mprService.getCorrectionForm(req.params.id, req.user), 'Correction form fetched');
+});
+
+/** PATCH /:id/admin-correct — the HQ Administrator corrects a filed report's figures (status unchanged) */
+export const adminCorrectMpr = asyncHandler(async (req, res) => {
+  const { mpr, reason, recalculated } = await mprService.adminCorrectMpr(req.params.id, req.body || {}, req.user);
+  res.locals.auditMetadata = { ...auditOf(mpr), reason, recalculated };
+  await notify({ mpr: Object.assign(mpr.toObject(), { correctionReason: reason }), actor: req.user, event: 'ADMIN_CORRECTED' });
+  ok(res, { id: String(mpr._id), status: mpr.status, recalculated }, recalculated.length
+    ? `Report corrected. ${recalculated.length} later report${recalculated.length === 1 ? '' : 's'} recalculated: ${recalculated.join(', ')}.`
+    : 'Report corrected');
+});
+
 // --- Evidence ---
 
 /** POST /:id/evidence (multipart, field "files") */
