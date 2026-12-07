@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import {
+  getCaptcha,
+  registrationOtp,
   login,
   refreshToken,
   logout,
@@ -19,6 +21,7 @@ import { registerSelfHandler } from '../controllers/admin.controller.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import { auditLog } from '../middlewares/audit.middleware.js';
 import {
+  registrationOtpSchema,
   selfRegisterSchema,
   loginSchema,
   changePasswordSchema,
@@ -41,6 +44,9 @@ router.post('/reset-password', validate(resetPasswordSchema), auditLog('PASSWORD
 router.post('/verify-invite-otp', validate(verifyInviteOtpSchema), verifyInviteOtpHandler);
 router.post('/accept-invite', validate(acceptInviteSchema), auditLog('PASSWORD_CHANGE'), acceptInviteHandler);
 
+// Picture captcha (sign-in and registration) and the registration's email / mobile codes
+router.get('/captcha', getCaptcha);
+router.post('/register/otp', registerLimiter, validate(registrationOtpSchema), registrationOtp);
 // Public self-registration: the account waits for its approver and cannot sign in until approved.
 router.post('/register', registerLimiter, validate(selfRegisterSchema), resolveDepartment, auditLog('USER_REQUEST'), registerSelfHandler);
 router.post('/bootstrap', auditLog('BOOTSTRAP'), bootstrapAdmin);

@@ -128,7 +128,9 @@ export const approveSanction = asyncHandler(async (req, res) => {
 
   const sanction = found(await sanctionService.approverApprove(req.params.id, req.user, req.body.note, documents));
   await notify({ project: sanction, actor: req.user, event: 'PROJECT_APPROVED' });
-  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, sanction, `Project sanctioned. Sanction ID: ${sanction.sanctionId}`));
+  // Sanctioned projects go straight to the District SARRA Centre.
+  await notify({ project: sanction, actor: req.user, event: 'PROJECT_FORWARDED_DISTRICT' });
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, sanction, `Project sanctioned (Sanction ID: ${sanction.sanctionId}) and sent to the ${sanction.district} District SARRA Centre`));
 });
 
 /** PATCH /:id/reject — HQ Checker / Approver returns the project to the Maker with an objection */

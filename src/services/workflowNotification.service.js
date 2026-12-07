@@ -132,10 +132,10 @@ const PROJECT_EVENTS = {
   PROJECT_APPROVED: {
     to: (p) => User.find({ ...activeUserQuery, _id: p.makerUserId }),
     title: (ref) => `Project sanctioned: ${ref}`,
-    message: (p, actor) => `${p.projectTitle || 'The project'} was sanctioned by ${actor}. Forward it to ${p.district} district.`,
-    email: 'Your project has been sanctioned and its Sanction ID issued. Please forward it to the concerned District SARRA Centre.',
+    message: (p, actor) => `${p.projectTitle || 'The project'} was sanctioned by ${actor} and sent to the ${p.district} District SARRA Centre.`,
+    email: 'Your project has been sanctioned and its Sanction ID issued. It has gone straight to the concerned District SARRA Centre; nothing more is needed from you.',
     subject: (ref) => `Project Sanctioned: ${ref}`,
-    priority: 'HIGH', cta: 'Forward to District',
+    priority: 'NORMAL', cta: 'Open Project',
   },
   PROJECT_REJECTED: {
     to: (p) => User.find({ ...activeUserQuery, _id: p.makerUserId }),

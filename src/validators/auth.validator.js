@@ -62,14 +62,33 @@ export const selfRegisterSchema = Joi.object({
     then: Joi.required(),
     otherwise: Joi.optional().allow(null, ''),
   }),
+  // A PIA of "Other Department/Organization" writes the name of their department or organisation.
+  departmentOther: Joi.string().trim().max(120).optional().allow(''),
   designation: Joi.string().trim().max(80).optional().allow(''),
-  phone: Joi.string().trim().max(15).optional().allow(''),
+  phone: Joi.string().trim().max(20).required().messages({ 'any.required': 'Enter your mobile number', 'string.empty': 'Enter your mobile number' }),
   employeeId: Joi.string().trim().max(30).optional().allow(''),
+  // The codes sent to the email (and mobile) for this registration
+  challengeId: Joi.string().trim().max(40).required().messages({ 'any.required': 'Verify your email address first' }),
+  emailOtp: Joi.string().trim().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'The email code has 6 digits', 'any.required': 'Enter the code sent to your email' }),
+  phoneOtp: Joi.string().trim().pattern(/^\d{6}$/).optional().allow('').messages({ 'string.pattern.base': 'The mobile code has 6 digits' }),
+  declaration: Joi.boolean().valid(true).required().messages({ 'any.only': 'Confirm that all the information is correct', 'any.required': 'Confirm that all the information is correct' }),
+});
+
+/** Ask for the registration codes: after the picture captcha. */
+export const registrationOtpSchema = Joi.object({
+  name: Joi.string().trim().max(100).optional().allow(''),
+  email: Joi.string().email().trim().max(120).required(),
+  phone: Joi.string().trim().max(20).required(),
+  captchaToken: Joi.string().max(2000).required(),
+  captchaAnswer: Joi.string().trim().max(20).required(),
 });
 
 export const loginSchema = Joi.object({
   email: Joi.string().email().trim().required(),
-  password: Joi.string().required()
+  password: Joi.string().required(),
+  // Picture captcha (services/captcha.service)
+  captchaToken: Joi.string().max(2000).optional().allow(''),
+  captchaAnswer: Joi.string().trim().max(20).optional().allow(''),
 });
 
 export const changePasswordSchema = Joi.object({

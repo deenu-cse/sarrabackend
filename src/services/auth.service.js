@@ -379,7 +379,7 @@ export const approveUserRequest = async (user, approver, note) => {
  * cannot sign in until its keeper (see userAccess.service) approves it. A rejected
  * registration for the same email may be made again; any other existing email is refused.
  */
-export const registerSelf = async (data, keeper) => {
+export const registerSelf = async (data, keeper, { emailVerified = false, phoneVerified = false } = {}) => {
   const email = data.email.toLowerCase().trim();
   const existing = await User.findOne({ email });
   const retry = existing?.approval?.selfRegistered && existing.approval.status === 'REJECTED';
@@ -395,9 +395,12 @@ export const registerSelf = async (data, keeper) => {
     workflowRole: data.workflowRole || null,
     district: data.district || null,
     department: data.department || null,
+    departmentOther: data.departmentOther || undefined,
     designation: data.designation || undefined,
     phone: data.phone || undefined,
     employeeId: data.employeeId || undefined,
+    emailVerifiedAt: emailVerified ? new Date() : undefined,
+    phoneVerifiedAt: phoneVerified ? new Date() : undefined,
     password: data.password,
     invitePending: false,
     isActive: true,

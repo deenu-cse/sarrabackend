@@ -56,6 +56,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // A PIA of "Other Department/Organization": the name of their department or organisation.
+    departmentOther: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+    },
+    // When the email address and mobile number were verified by OTP (self-registration).
+    emailVerifiedAt: Date,
+    phoneVerifiedAt: Date,
     designation: {
       type: String,
       trim: true,

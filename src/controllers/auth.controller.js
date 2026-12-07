@@ -11,6 +11,8 @@ import {
   acceptInvite
 } from '../services/auth.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
+import { newCaptcha, verifyCaptcha } from '../services/captcha.service.js';
+import { sendRegistrationOtps } from '../services/registrationOtp.service.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import { HTTP_STATUS } from '../constants/http.constants.js';
 import User from '../models/User.model.js';
@@ -23,8 +25,25 @@ const cookieOptions = {
   maxAge: parseInt(process.env.JWT_REFRESH_EXPIRES_IN) * 24 * 60 * 60 * 1000
 };
 
+/** GET /captcha — a new picture captcha for sign-in or registration */
+export const getCaptcha = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, newCaptcha(), 'Captcha'));
+});
+
+/** POST /register/otp — after the captcha, email (and SMS) the registration codes */
+export const registrationOtp = asyncHandler(async (req, res) => {
+  verifyCaptcha(req.body.captchaToken, req.body.captchaAnswer);
+  const result = await sendRegistrationOtps(req.body);
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, result, result.phoneRequired
+    ? 'Codes sent to your email and mobile. They are valid for 10 minutes.'
+    : 'Code sent to your email. It is valid for 10 minutes.'));
+});
+
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
+  // Picture captcha first: wrong passwords cannot be tried without solving one.
+  verifyCaptcha(req.body.captchaToken, req.body.captchaAnswer);
   const ip = req.ip || req.connection.remoteAddress;
   const userAgent = req.headers['user-agent'];
 

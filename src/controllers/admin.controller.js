@@ -4,6 +4,7 @@ import AuditLog from '../models/AuditLog.model.js';
 import { registerUser, inviteUser, approveUserRequest, rejectUserRequest, registerSelf, approveRegistration } from '../services/auth.service.js';
 import { ACCOUNT_KEEPER, assertCanAdd, canDecide, canManageStatus, keeperLabel, keeperOf, keptFilter, listScope, permissionsOf } from '../services/userAccess.service.js';
 import { safeNotify } from '../services/workflowNotification.service.js';
+import { assertCanRegister, consumeRegistrationOtps, normalizePhone } from '../services/registrationOtp.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
@@ -92,13 +93,23 @@ export const inviteUserHandler = asyncHandler(async (req, res) => {
  * until its approver approves it (see userAccess.service for who that is).
  */
 export const registerSelfHandler = asyncHandler(async (req, res) => {
-  const user = await registerSelf(req.body, keeperOf(req.body));
+  const { challengeId, emailOtp, phoneOtp, declaration, ...data } = req.body;
+  data.email = data.email.trim().toLowerCase();
+  data.phone = normalizePhone(data.phone);
+  if (!data.phone) throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Enter a valid 10-digit mobile number.');
+  if (/^other\b/i.test(data.department || '') && !String(data.departmentOther || '').trim()) {
+    throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Write the name of your department or organisation.');
+  }
+  if (!/^other\b/i.test(data.department || '')) delete data.departmentOther;
+  await assertCanRegister(data.email);
+  const verified = await consumeRegistrationOtps({ challengeId, email: data.email, phone: data.phone, emailOtp, phoneOtp });
+  const user = await registerSelf(data, keeperOf(data), verified);
   res.locals.auditUser = { id: user._id, role: user.role };
   res.locals.auditTargetId = user._id;
   res.locals.auditMetadata = { selfRegistered: true, role: user.role, workflowRole: user.workflowRole, district: user.district };
   await notifyKeepers(user, {
     title: `Registration: ${user.name}`,
-    message: `${user.name} registered as ${actorLabel(user)}${user.district ? `, ${user.district}` : ''}${user.department ? ` (${user.department})` : ''}. Approve or reject it under User Management.`,
+    message: `${user.name} registered as ${actorLabel(user)}${user.district ? `, ${user.district}` : ''}${user.department ? ` (${user.departmentOther || user.department})` : ''}. Approve or reject it under User Management.`,
     emailDescription: 'Someone has registered for a SARRA MIS account and is waiting for your approval. They can sign in only after you approve it.',
   });
   const approver = keeperLabel(user);
