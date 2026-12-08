@@ -78,6 +78,8 @@ router.patch('/:id/transfer-pia', requireRole(DD_LEVEL), auditLog('PIA_TRANSFER'
 
 // --- Single project detail (all authenticated; scoped in the controller) ---
 router.get('/:id', sanctionCtrl.getSanctionDetail);
+// Project Sanction Certificate (PDF), for anyone who may read the project
+router.get('/:id/certificate', sanctionCtrl.downloadCertificate);
 
 // --- HQ workflow actions ---
 router.patch('/:id/checker-verify',

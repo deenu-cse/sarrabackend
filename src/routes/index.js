@@ -3,6 +3,7 @@ import authRoutes from './auth.routes.js';
 import adminRoutes from './admin.routes.js';
 import mprAdminRoutes from './mprAdmin.routes.js';
 import reportRoutes from './report.routes.js';
+import hqReportRoutes from './hqReport.routes.js';
 import mprAbstract55Routes from './mprAbstract55.routes.js';
 import mprPraroop1ARoutes from './mprPraroop1A.routes.js';
 import mprPraroop1BRoutes from './mprPraroop1B.routes.js';
@@ -32,6 +33,7 @@ router.get('/health', (req, res) => {
 router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
 router.use('/reports', reportRoutes);
+router.use('/hq-reports', hqReportRoutes);
 router.use('/mpr-admin', mprAdminRoutes);
 router.use('/mpr/abstract55', mprAbstract55Routes);
 router.use('/mpr/praroop1a', mprPraroop1ARoutes);

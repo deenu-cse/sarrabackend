@@ -26,10 +26,15 @@ const disabled = () => process.env.CAPTCHA_DISABLED === 'true' && process.env.NO
 
 /** A new picture and its token. */
 export const newCaptcha = () => {
-  const { data, text } = svgCaptcha.create({
+  const made = svgCaptcha.create({
     size: 5, noise: 3, color: true, background: '#f8fafc', width: 160, height: 52, fontSize: 52,
     ignoreChars: '0oO1iIlL5sS2zZ',
   });
+  const { text } = made;
+  // SARRA (Dec 2026): black characters, dark grey noise lines (easier to read than colours).
+  const data = made.data
+    .replace(/<path fill="#[0-9a-fA-F]{3,8}"/g, '<path fill="#111111"')
+    .replace(/stroke="#[0-9a-fA-F]{3,8}"/g, 'stroke="#555555"');
   const nonce = crypto.randomBytes(12).toString('base64url');
   const payload = Buffer.from(JSON.stringify({ n: nonce, e: Date.now() + TTL_SECONDS * 1000, a: answerHash(text, nonce) })).toString('base64url');
   return { token: `${payload}.${hmac(payload)}`, svg: data, expiresInSeconds: TTL_SECONDS };

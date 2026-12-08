@@ -136,7 +136,12 @@ export const listRevisions = async (projectId) => {
 };
 
 /** Maker proposes a revised estimate. */
+// SARRA (Dec 2026): once sanctioned, a project is no longer revised by the HQ Maker; the HQ
+// Administrator changes it directly (adminEditProject). Revisions proposed earlier can still be reviewed.
+const MAKER_REVISIONS_ALLOWED = false;
+
 export const createRevision = async (projectId, body = {}, makerUser) => {
+  if (!MAKER_REVISIONS_ALLOWED) throw forbidden('A sanctioned project is no longer revised by the HQ Maker. The HQ Administrator can change it (Edit Project).');
   if (!isHq(makerUser, WORKFLOW_ROLES.MAKER)) throw forbidden('Only the HQ Maker can propose a target revision.');
   if (!isId(projectId)) throw notFound('Project not found.');
   const project = await ProjectSanction.findById(projectId).lean();

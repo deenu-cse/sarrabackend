@@ -1,4 +1,4 @@
-import User from '../models/User.model.js';
+import User, { LOCK_MINUTES, MAX_LOGIN_ATTEMPTS } from '../models/User.model.js';
 import RefreshToken from '../models/RefreshToken.model.js';
 import { generateTokens } from '../utils/generateTokens.js';
 import ApiError from '../utils/ApiError.js';
@@ -62,15 +62,21 @@ export const loginUser = async (email, password, ip, userAgent) => {
     throw new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Invalid credentials');
   }
 
+  const lockedMessage = (until) => {
+    const minutes = Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60000));
+    return `Too many wrong passwords. The account is locked for ${minutes} more minute${minutes === 1 ? '' : 's'}. Try again later or use "Forgot password".`;
+  };
   if (user.isAccountLocked()) {
-    throw new ApiError(HTTP_STATUS.FORBIDDEN, `Account is locked until ${user.lockUntil}. Please try again later.`);
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, lockedMessage(user.lockUntil), { code: 'ACCOUNT_LOCKED' });
   }
 
   const isPasswordMatch = await user.comparePassword(password);
 
   if (!isPasswordMatch) {
     await user.incrementLoginAttempts();
-    throw new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Invalid credentials');
+    if (user.isAccountLocked()) throw new ApiError(HTTP_STATUS.FORBIDDEN, lockedMessage(user.lockUntil), { code: 'ACCOUNT_LOCKED' });
+    const left = MAX_LOGIN_ATTEMPTS - user.loginAttempts;
+    throw new ApiError(HTTP_STATUS.UNAUTHORIZED, left > 0 ? `Invalid credentials. ${left} attempt${left === 1 ? '' : 's'} left before the account is locked for ${LOCK_MINUTES} minutes.` : 'Invalid credentials');
   }
 
   // A self-registration signs in only after its approver has approved it.
@@ -159,6 +165,39 @@ export const refreshTokenService = async (tokenStr, ip, userAgent) => {
 export const logoutUser = async (tokenStr) => {
   const hashedToken = crypto.createHash('sha256').update(tokenStr).digest('hex');
   await RefreshToken.deleteOne({ token: hashedToken });
+};
+
+/**
+ * A user updates their own profile: mobile, designation and employee ID. The name, email, role,
+ * district and department are kept (they are changed by the account's approver or the HQ Administrator).
+ */
+export const updateOwnProfile = async (userId, data = {}) => {
+  const set = {};
+  const unset = {};
+  if (data.phone !== undefined) {
+    const raw = String(data.phone).trim();
+    if (raw) {
+      const digits = raw.replace(/[\s\-()]/g, '').replace(/^\+?91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+      if (!/^[6-9]\d{9}$/.test(digits)) throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Enter a valid 10-digit mobile number.');
+      set.phone = digits;
+    } else unset.phone = 1;
+  }
+  for (const key of ['designation', 'employeeId']) {
+    if (data[key] === undefined) continue;
+    const value = String(data[key]).replace(/\s+/g, ' ').trim();
+    if (value) set[key] = value; else unset[key] = 1;
+  }
+  const user = await User.findById(userId);
+  if (!user) throw new ApiError(HTTP_STATUS.NOT_FOUND, 'User not found');
+  // A changed mobile number is no longer the one verified at registration.
+  if (set.phone && set.phone !== user.phone) unset.phoneVerifiedAt = 1;
+  if (unset.phone) unset.phoneVerifiedAt = 1;
+  const update = {};
+  if (Object.keys(set).length) update.$set = set;
+  if (Object.keys(unset).length) update.$unset = unset;
+  if (!Object.keys(update).length) return toPublicUser(user);
+  const updated = await User.findByIdAndUpdate(userId, update, { new: true, runValidators: true });
+  return toPublicUser(updated);
 };
 
 export const changeUserPassword = async (userId, currentPassword, newPassword) => {

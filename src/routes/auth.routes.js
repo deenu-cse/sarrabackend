@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  updateProfile,
   getCaptcha,
   registrationOtp,
   login,
@@ -21,6 +22,7 @@ import { registerSelfHandler } from '../controllers/admin.controller.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import { auditLog } from '../middlewares/audit.middleware.js';
 import {
+  updateProfileSchema,
   registrationOtpSchema,
   selfRegisterSchema,
   loginSchema,
@@ -55,6 +57,7 @@ router.use(verifyAccessToken);
 
 router.post('/logout', auditLog('LOGOUT'), logout);
 router.get('/me', getMe);
+router.patch('/profile', validate(updateProfileSchema), auditLog('PROFILE_UPDATE'), updateProfile);
 router.patch('/change-password', validate(changePasswordSchema), auditLog('PASSWORD_CHANGE'), changePassword);
 
 export default router;
