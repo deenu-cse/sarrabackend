@@ -91,6 +91,13 @@ export const loginSchema = Joi.object({
   captchaAnswer: Joi.string().trim().max(20).optional().allow(''),
 });
 
+/** A user's own profile: the name, email, role, district and department are not changed here. */
+export const updateProfileSchema = Joi.object({
+  phone: Joi.string().trim().max(20).allow('').optional(),
+  designation: Joi.string().trim().max(80).allow('').optional(),
+  employeeId: Joi.string().trim().max(30).allow('').optional(),
+});
+
 export const changePasswordSchema = Joi.object({
   currentPassword: Joi.string().required(),
   newPassword: Joi.string().min(8).required()

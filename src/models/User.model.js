@@ -152,6 +152,9 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
+export const MAX_LOGIN_ATTEMPTS = 3;
+export const LOCK_MINUTES = 20;
+
 userSchema.methods.isAccountLocked = function () {
   return !!(this.lockUntil && this.lockUntil > Date.now());
 };
@@ -208,9 +211,10 @@ userSchema.methods.incrementLoginAttempts = async function () {
     return this.save({ validateBeforeSave: false });
   }
 
+  // SARRA (Dec 2026): 3 wrong passwords lock the account for 20 minutes.
   this.loginAttempts += 1;
-  if (this.loginAttempts >= 5) {
-    this.lockUntil = Date.now() + 30 * 60 * 1000;
+  if (this.loginAttempts >= MAX_LOGIN_ATTEMPTS) {
+    this.lockUntil = Date.now() + LOCK_MINUTES * 60 * 1000;
   }
   return this.save({ validateBeforeSave: false });
 };

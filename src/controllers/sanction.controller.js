@@ -1,6 +1,7 @@
 import * as sanctionService from '../services/sanction.service.js';
 import * as projectCreation from '../services/projectCreation.service.js';
 import * as revisions from '../services/projectRevision.service.js';
+import { buildSanctionCertificate } from '../services/sanctionCertificate.service.js';
 import { piaDepartmentsOf } from '../services/projectMpr.service.js';
 import { uploadFile } from '../services/upload.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -254,6 +255,15 @@ export const createRevision = asyncHandler(async (req, res) => {
   res.locals.auditMetadata = { revisionNo: revision.revisionNo, reason: revision.reason, beforeTotalLakh: revision.beforeTotalLakh, proposedTotalLakh: revision.proposedTotalLakh };
   await notify({ project, actor: req.user, event: 'REVISION_SUBMITTED' });
   res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, revision, 'Revision sent to the HQ Checker'));
+});
+
+/** GET /:id/certificate — Project Sanction Certificate (PDF), once the HQ Approver has sanctioned it */
+export const downloadCertificate = asyncHandler(async (req, res) => {
+  const { buffer, filename } = await buildSanctionCertificate(req.params.id, req.user);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+  res.send(buffer);
 });
 
 /** PATCH /:id/admin-edit — the HQ Administrator changes the project directly (recorded in its history) */

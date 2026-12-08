@@ -4,6 +4,7 @@ import {
   refreshTokenService,
   logoutUser,
   changeUserPassword,
+  updateOwnProfile,
   forgotPassword,
   verifyResetOtp,
   resetPasswordWithOtp,
@@ -102,6 +103,14 @@ export const bootstrapAdmin = asyncHandler(async (req, res) => {
   });
 
   res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, user, 'Initial Super Admin created successfully'));
+});
+
+/** PATCH /profile — the signed-in user updates their mobile, designation and employee ID */
+export const updateProfile = asyncHandler(async (req, res) => {
+  const user = await updateOwnProfile(req.user._id, req.body || {});
+  res.locals.auditTargetId = req.user._id;
+  res.locals.auditMetadata = { fields: Object.keys(req.body || {}) };
+  res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, user, 'Profile updated'));
 });
 
 export const getMe = asyncHandler(async (req, res) => {
